@@ -97,7 +97,7 @@ async function askAI(question, options, provider, answerType) {
   }
 }
 
-async function runWorkflow({ tabId, provider = "auto", answerType = "mcq" }) {
+async function runWorkflow({ tabId, provider = "auto", answerType = "long" }) {
   if (running) throw new Error("Automation is already running.");
 
   running = true;
@@ -105,73 +105,98 @@ async function runWorkflow({ tabId, provider = "auto", answerType = "mcq" }) {
 
   let completed = 0;
   let lastKey = "";
+  let nextClicksWithoutAnswer = 0;
 
   try {
-    for (let index = 1; index <= 100; index++) {
+    for (let step = 1; step <= 150; step++) {
       if (stopRequested) break;
 
       sendProgress(tabId, {
         status: "running",
-        message: `Detecting question ${index}...`,
+        message: `Looking for the next unanswered question...`,
         completed
       });
 
       const detected = await pageMessage(tabId, {
-        type: "ANSWERFLOW_DETECT"
+        type: "ANSWERFLOW_DETECT",
+        onlyUnanswered: true
       });
 
-      if (!detected?.question || detected.options?.length < 2) {
-        sendProgress(tabId, {
-          status: "stopped",
-          message: detected?.reason || "No valid MCQ detected.",
-          completed
-        });
-        return;
+      // Nothing left to answer on this page: go to the next page, or finish.
+      if (!detected?.question) {
+        // After answering at least one question, "nothing found" just means the quiz is over.
+        if (!detected?.allAnswered && completed > 0) {
+          sendProgress(tabId, {
+            status: "finished",
+            message: `Done. ${completed} question(s) answered. Review your answers before submitting.`,
+            completed
+          });
+          return;
+        }
+
+        if (!detected?.allAnswered) {
+          sendProgress(tabId, {
+            status: "stopped",
+            message: detected?.reason || "No question detected on this page.",
+            completed
+          });
+          return;
+        }
+
+        const next = await pageMessage(tabId, { type: "ANSWERFLOW_NEXT" });
+
+        if (!next?.ok || ++nextClicksWithoutAnswer > 3) {
+          sendProgress(tabId, {
+            status: "finished",
+            message: `All questions answered (${completed}). Review your answers before submitting.`,
+            completed
+          });
+          return;
+        }
+
+        await sleep(1200);
+        continue;
       }
 
-      // Stop if clicking Next did not move to a new question (avoids answering the same one repeatedly).
-      const key = detected.question + "|" + detected.options.join("|");
+      nextClicksWithoutAnswer = 0;
+
+      // Stop if the same question comes back (answer did not register), instead of looping.
+      const key = detected.question + "|" + (detected.options || []).join("|");
       if (key === lastKey) {
         sendProgress(tabId, {
           status: "stopped",
-          message: "The question did not change after clicking Next. Review the page manually.",
+          message: "The same question came back after answering. Review the page manually.",
           completed
         });
         return;
       }
       lastKey = key;
 
+      const isText = detected.kind === "text";
+      // Text boxes always get a written answer; the popup's Short/Long choice picks the length.
+      const format = isText ? (answerType === "short" ? "short" : "long") : "mcq";
+
       sendProgress(tabId, {
         status: "running",
-        message: `Question ${index} detected. Asking AI...`,
+        message: `${isText ? "Writing answer for" : "Asking AI about"}: ${detected.question.slice(0, 60)}`,
         completed
       });
 
-      const data = await askAI(
-        detected.question,
-        detected.options,
-        provider,
-        answerType
-      );
+      const data = await askAI(detected.question, detected.options || [], provider, format);
 
       if (stopRequested) break;
 
-      sendProgress(tabId, {
-        status: "running",
-        message: `AI answered question ${index}. Selecting option...`,
-        completed
-      });
+      const result = await pageMessage(
+        tabId,
+        isText
+          ? { type: "ANSWERFLOW_FILL", answer: data.answer, question: detected.question }
+          : { type: "ANSWERFLOW_SELECT", answer: data.answer, options: detected.options, question: detected.question }
+      );
 
-      const selected = await pageMessage(tabId, {
-        type: "ANSWERFLOW_SELECT",
-        answer: data.answer,
-        options: detected.options
-      });
-
-      if (!selected?.ok) {
+      if (!result?.ok) {
         sendProgress(tabId, {
           status: "stopped",
-          message: selected?.reason || "Answer selection failed.",
+          message: result?.reason || "Answer selection failed.",
           completed
         });
         return;
@@ -181,28 +206,11 @@ async function runWorkflow({ tabId, provider = "auto", answerType = "mcq" }) {
 
       sendProgress(tabId, {
         status: "running",
-        message: `Question ${index} answered. Checking Next button...`,
+        message: `Question answered. Checking for more...`,
         completed
       });
 
       await sleep(700);
-
-      if (stopRequested) break;
-
-      const next = await pageMessage(tabId, {
-        type: "ANSWERFLOW_NEXT"
-      });
-
-      if (!next?.ok) {
-        sendProgress(tabId, {
-          status: "finished",
-          message: "No Next button found. Review your answers manually.",
-          completed
-        });
-        return;
-      }
-
-      await sleep(1200);
     }
 
     sendProgress(tabId, {

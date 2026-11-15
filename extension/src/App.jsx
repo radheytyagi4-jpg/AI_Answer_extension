@@ -61,7 +61,7 @@ export default function App() {
       if (!data?.question) {
         throw new Error(
           (data?.reason ? data.reason + " " : "") +
-          "This page needs clickable answer options (radio buttons or checkboxes). You can also paste the question below."
+          "You can also paste the question below."
         );
       }
       setQuestion(data.question);
@@ -140,7 +140,7 @@ export default function App() {
     try {
       const [tab] = await tabsApi.query({ active: true, currentWindow: true });
       if (!tab?.id) throw new Error("No active tab found.");
-      const result = await runtime.sendMessage({ type: "ANSWERFLOW_START", tabId: tab.id, provider, answerType: "mcq" });
+      const result = await runtime.sendMessage({ type: "ANSWERFLOW_START", tabId: tab.id, provider, answerType });
       if (!result?.ok) throw new Error(result?.error || "Could not start automation.");
       setAutomation({ status: "running", message: "Agent started.", completed: 0 });
     } catch (e) { setError(e.message || "Could not start automation."); }

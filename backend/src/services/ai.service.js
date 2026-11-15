@@ -43,6 +43,12 @@ function parseAnswer(raw) {
   };
 }
 
+const FORMAT_RULES = {
+  mcq: 'Pick the single best option. The "answer" must start with the option letter and include the exact option text, for example "B. Mars".',
+  short: 'Write a short answer of 1 to 2 sentences. Answer the question directly; you are not limited to any listed options.',
+  long: 'Write a complete paragraph answer of about 4 to 6 sentences in plain prose (no bullet points or markdown). Answer the question directly; you are not limited to any listed options.'
+};
+
 function buildPrompt({ question, options, answerType }) {
   return [
     "You are AnswerFlow, a careful educational question assistant.",
@@ -51,8 +57,9 @@ function buildPrompt({ question, options, answerType }) {
     `Question: ${question}`,
     `Options:\n${options.length ? options.map((option, i) => `${String.fromCharCode(65 + i)}. ${option}`).join("\n") : "No options supplied"}`,
     `Requested format: ${answerType}`,
+    FORMAT_RULES[answerType] || FORMAT_RULES.short,
     'Return only JSON with exactly these keys: "answer", "explanation", "confidence".',
-    'The confidence value must be "high", "medium", or "low". For MCQ, include the option letter and exact option text when possible.'
+    'The confidence value must be "high", "medium", or "low". The "answer" value is the text that will be typed or selected on the page, so put the complete answer there, not in "explanation".'
   ].join("\n\n");
 }
 
